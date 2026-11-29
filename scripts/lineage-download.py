@@ -85,7 +85,7 @@ def curl(url: str, *args: str, output: str | Path = '') -> bytes:
         ]
     else:
         cmd += ['--output', str(output)]
-    return subprocess.run(cmd, *args, check=True, stdout=subprocess.PIPE).stdout
+    return subprocess.run([*cmd, *args], check=True, stdout=subprocess.PIPE).stdout
 
 
 def unpack(archive: Path, dest: Path, github: bool = True) -> None:
