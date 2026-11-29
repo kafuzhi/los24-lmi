@@ -25,7 +25,8 @@ class config:
     # lmi 设备适配：合并进官方 manifest 一起下载
     local_manifests: list[Path] = [Path('local_manifests/lineage24_lmi.xml')]
     source: Path = workdir / 'source'
-    jobs: int = 16
+    # 并发太高会触发 GitHub codeload / googlesource 的 429 限流；默认 5 稳妥
+    jobs: int = int(os.environ.get('DOWNLOAD_JOBS', '5'))
     webviews: set[str] = {
         f'LineageOS/android_external_chromium-webview_prebuilt_{arch}'
         for arch in ('arm', 'arm64', 'x86', 'x86_64')
@@ -72,20 +73,56 @@ class Projects:
         self.result.append(node)
 
 
-def curl(url: str, *args: str, output: str | Path = '') -> bytes:
+class CurlError(Exception):
+    def __init__(self, code: str, detail: str = '') -> None:
+        self.code = code
+        self.detail = detail
+        super().__init__(f'HTTP {code} {detail}')
+
+
+def curl(url: str, *args: str, output: str | Path = '', want_code: bool = False) -> bytes:
+    """
+    下载器。404 等永久错误快速失败；429/5xx 限流在 Python 层指数退避重试。
+    want_code=True 时把 http_code 通过 stderr 最后一行的 '__CODE__xxx' 传回，
+    并写入 self.last_code（见 curl.last_code），不污染正常 stdout。
+    """
     cmd = [
-        'curl', '-q', '-fLsS', '--retry', '3', '--connect-timeout', '30',
+        'curl', '-q', '-fLsS', '--connect-timeout', '30',
         '--speed-limit', '1024', '--speed-time', '120', '--globoff',
         '--proto', '=https', '--proto-redir', '=https', '--url', url,
     ]
     if not output:
-        cmd += [
-            '--max-time', '120', '--retry', '8', '--retry-all-errors',
-            '--retry-max-time', '180',
-        ]
+        cmd += ['--max-time', '120']
     else:
         cmd += ['--output', str(output)]
-    return subprocess.run([*cmd, *args], check=True, stdout=subprocess.PIPE).stdout
+    if want_code:
+        # 状态码写到 stderr 尾部，与正常数据分离
+        cmd += ['--write-out', '%{stderr}__CODE__%{http_code}']
+    cmd += list(args)
+
+    import time
+    last_code = '000'
+    for attempt in range(8):
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if want_code:
+            m = proc.stderr.decode(errors='replace').split('__CODE__')[-1].strip()
+            last_code = m if m.isdigit() else '000'
+        curl.last_code = last_code
+        if proc.returncode == 0:
+            return proc.stdout
+        # 429 限流 / 5xx 服务错误：退避后重试
+        if last_code.startswith('429') or last_code.startswith('5'):
+            if attempt < 7:
+                wait = min(2 ** attempt, 60)
+                print(f'    限流 {last_code}，{wait}s 后重试 ({attempt + 1}/8) {url[:90]}', flush=True)
+                time.sleep(wait)
+                continue
+        # 其他错误（含 404）：交给上层 fallback
+        raise CurlError(last_code, proc.stderr.decode(errors='replace'))
+    raise CurlError(last_code, 'retry exhausted')
+
+
+curl.last_code = '000'
 
 
 def unpack(archive: Path, dest: Path, github: bool = True) -> None:
@@ -153,13 +190,13 @@ def download(node: xml.etree.ElementTree.Element) -> str:
             archive = f'{url}/+archive/{revision}.tar.gz'
         archive_file = tmp / 'archive.tar.gz'
         try:
-            curl(archive, '--write-out', '%{http_code}', output=archive_file)
-        except subprocess.CalledProcessError as exception:
+            curl(archive, output=archive_file, want_code=True)
+        except CurlError as exception:
             tag = node.attrib['revision']
-            if repo or not tag.startswith('refs/tags/') or exception.stdout != b'404':
+            if repo or not tag.startswith('refs/tags/') or exception.code != '404':
                 raise
             commit = get_commit(url=url, tag=tag)
-            curl(f'{url}/+archive/{commit}.tar.gz', output=archive_file)
+            curl(f'{url}/+archive/{commit}.tar.gz', output=archive_file, want_code=True)
         unpack(archive=archive_file, dest=tmp / 'source', github=bool(repo))
         if repo and repo in config.webviews:
             lfs(repo, tmp / 'source')
