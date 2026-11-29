@@ -173,6 +173,7 @@ def get_commit(url: str, tag: str) -> str:
 
 
 def download(node: xml.etree.ElementTree.Element) -> str:
+    import time
     name = node.attrib['path']
     url = node.attrib['url']
     revision = node.attrib['revision']
@@ -180,28 +181,45 @@ def download(node: xml.etree.ElementTree.Element) -> str:
     if dest.exists():
         return name
     revision = quote(revision, safe='/')
-    with tempfile.TemporaryDirectory(prefix='.tmp-', dir=config.workdir) as tmp:
-        tmp = Path(tmp)
-        if url.startswith('https://github.com/'):
-            repo = url.removeprefix('https://github.com/')
-            archive = f'https://codeload.github.com/{repo}/tar.gz/{revision}'
-        else:
-            repo = ''
-            archive = f'{url}/+archive/{revision}.tar.gz'
-        archive_file = tmp / 'archive.tar.gz'
-        try:
-            curl(archive, output=archive_file, want_code=True)
-        except CurlError as exception:
-            tag = node.attrib['revision']
-            if repo or not tag.startswith('refs/tags/') or exception.code != '404':
+    if url.startswith('https://github.com/'):
+        repo = url.removeprefix('https://github.com/')
+        archive = f'https://codeload.github.com/{repo}/tar.gz/{revision}'
+    else:
+        repo = ''
+        archive = f'{url}/+archive/{revision}.tar.gz'
+
+    # 下载+解压作为事务，损坏（tar 报错/截断）时整轮重来
+    for attempt in range(5):
+        with tempfile.TemporaryDirectory(prefix='.tmp-', dir=config.workdir) as tmp:
+            tmp = Path(tmp)
+            archive_file = tmp / 'archive.tar.gz'
+            try:
+                curl(archive, output=archive_file, want_code=True)
+                # 校验 gzip 完整性，避免损坏文件进入 tar
+                subprocess.run(['gzip', '-t', str(archive_file)], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                unpack(archive=archive_file, dest=tmp / 'source', github=bool(repo))
+            except CurlError as exception:
+                tag = node.attrib['revision']
+                if not repo and tag.startswith('refs/tags/') and exception.code == '404':
+                    commit = get_commit(url=url, tag=tag)
+                    curl(f'{url}/+archive/{commit}.tar.gz', output=archive_file, want_code=True)
+                    unpack(archive=archive_file, dest=tmp / 'source', github=bool(repo))
+                else:
+                    raise
+            except (subprocess.CalledProcessError, OSError) as exception:
+                # tar/gzip 失败：通常是限流返回的截断内容，退避后重下
+                if attempt < 4:
+                    wait = min(2 ** attempt, 30)
+                    print(f'    解压失败({type(exception).__name__})，{wait}s 后重下 {name}', flush=True)
+                    time.sleep(wait)
+                    continue
                 raise
-            commit = get_commit(url=url, tag=tag)
-            curl(f'{url}/+archive/{commit}.tar.gz', output=archive_file, want_code=True)
-        unpack(archive=archive_file, dest=tmp / 'source', github=bool(repo))
-        if repo and repo in config.webviews:
-            lfs(repo, tmp / 'source')
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        (tmp / 'source').rename(dest)
+            if repo and repo in config.webviews:
+                lfs(repo, tmp / 'source')
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            (tmp / 'source').rename(dest)
+            return name
     return name
 
 
