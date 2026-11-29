@@ -1,0 +1,27 @@
+name: 'Setup compressed Btrfs workdir'
+description: '在稀疏 loop 文件上建 zstd 压缩的 Btrfs，把 140G 逻辑空间压缩到远小于物理占用'
+
+inputs:
+  dir:
+    description: '挂载工作目录名（相对 GITHUB_WORKSPACE）'
+    required: true
+  size:
+    description: 'loop 文件逻辑大小'
+    required: false
+    default: '140G'
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -e
+        cd "$GITHUB_WORKSPACE"
+        truncate -s "${{ inputs.size }}" source.btrfs
+        sudo mkfs.btrfs -f source.btrfs
+        mkdir -p "${{ inputs.dir }}"
+        sudo mount -o loop,compress=zstd:3 source.btrfs "${{ inputs.dir }}"
+        sudo chown "$USER" "${{ inputs.dir }}"
+        echo "=== btrfs 挂载完成 ==="
+        df -h "${{ inputs.dir }}"
+        mount | grep source.btrfs
