@@ -73,6 +73,11 @@ jobs:
           CCACHE_EXEC: /usr/bin/ccache
           CCACHE_DIR: ${{ github.workspace }}/workdir/ccache
           OUT_DIR: ${{ github.workspace }}/workdir/out
+          # LineageOS 24.0 默认用 SISO 构建器(ninjaCommand=NINJA_SISO)，
+          # SISO 需要在 $OUT_DIR/siso_config 准备配置；tar.gz 快照下载不会
+          # 生成该目录，导致 bootstrap 报 "open main.star: no such file or directory"。
+          # 强制切回成熟的 ninja 路径绕过它。
+          SOONG_NINJA: ninja
         run: |
           set -eo pipefail
           ccache -M 40G
