@@ -57,6 +57,8 @@ jobs:
       # 用 tar.gz 快照下载源码（无 .git 历史），替代 repo sync
       - name: Download LineageOS 24.0 sources (lmi)
         working-directory: ${{ github.workspace }}
+        env:
+          DOWNLOAD_JOBS: '5'
         run: |
           python3 scripts/lineage-download.py
           echo "=== 源码占用 ==="
