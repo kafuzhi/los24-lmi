@@ -19,6 +19,16 @@ runner 用 `ubuntu-26.04`（比 22.04 空间更宽裕）。
 - lmi 设备树：`kafuzhi/android_device_xiaomi_lmi` 的 `lineage-24.0` 分支，内容 = 官方 lmi 树（已移除早期 DTBO workaround）
 - vendor blob 无 24.0，沿用 23.2（proprietary 文件与平台版本无关）
 
+### 硬件事实核对（避免移植时误配）
+
+K30 Pro / POCO F2 Pro（lmi）实测硬件：
+
+- **屏下光感指纹**：`TARGET_HAS_UDFPS := true`、`fingerprint.goodix_fod.so`(FOD=屏下)、`vendor.prop` 里 `persist.vendor.fingerprint.type=udfps_optical`、坐标 `540|1756|101`。UDFPS 由 sm8250-common 的 `libudfpshandler` 支持，不需要 cmi 的 `init.device.rc`。
+- **无无线充电 / 无反向无线充电**：只有 30/33W 有线快充。所以 **cmi 的 PowerShare rootdir 段不能照搬**。
+- 弹出式前置摄像头：lmi 特有的 `vendor.xiaomi.hardware.motor@1.0-*`，移植时必须保留。
+
+对照 cmi（Mi 10 Pro，rebrand 源）：cmi 有无线反充、屏下指纹坐标 `540|1907|99`，其 `init.device.rc` 用 `ro.boot.hwlevel` 覆盖坐标——这些都是 cmi 特有，lmi 一律不搬。lmi 设备树保持官方原样即可。
+
 ## 使用
 
 1. 仓库是 public，到 Actions 页面运行 `build-los24-lmi`。
