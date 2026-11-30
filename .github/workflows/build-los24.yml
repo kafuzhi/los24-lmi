@@ -43,6 +43,12 @@ jobs:
             lz4 libsdl1.2-dev libssl-dev libxml2-utils lzop pngcrush \
             rsync schedtool squashfs-tools xsltproc xxd zip zlib1g-dev
 
+          # 安装 repo 工具（runner 默认不带）
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo \
+            | sudo tee /usr/local/bin/repo >/dev/null
+          sudo chmod a+x /usr/local/bin/repo
+          repo --version | head -2
+
       # 48G 压缩内存 swap，缓解 runner 内存紧张时的编译 OOM
       - name: Setup ZRAM
         uses: ./.github/actions/zram
