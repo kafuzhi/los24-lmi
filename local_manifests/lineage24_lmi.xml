@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  lmi (Redmi K30 Pro / POCO F2 Pro, sm8250) LineageOS 24.0 (Android 17) 设备适配
-  平台底座全部走官方 lineage-24.0 分支；只有 lmi 设备树是 fork（加了 lineage-24.0 分支）
-  vendor blob 没有 24.0，沿用 23.2（proprietary 文件与平台版本无关）
+  lmi (Redmi K30 Pro / POCO F2 Pro, sm8250) LineageOS 24.0 (Android 17) 适配
+  方案参考 binbin323 的 cas（由同平台 cmi rebrand 而来，官方 24.0 已跑通）：
+    - 平台底座（device/kernel/hardware sm8250-common）全部走官方 lineage-24.0
+    - 内核 lineage-24.0 已含 lmi.config，无需移植
+    - lmi 设备树用本仓库 fork 的 lineage-24.0 分支（= 官方 lmi 树，未加 DTBO workaround）
+    - vendor blob 沿用 lineage-23.2（proprietary 文件与平台版本无关）
 -->
 <manifest>
   <!-- lmi 设备树（fork，24.0 分支） -->

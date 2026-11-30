@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'sync-only=只下载源码快照(快), full=全量编译(1-3h)'
+        description: 'sync-only=只同步源码(快), full=全量编译(2-4h)'
         type: choice
         default: 'sync-only'
         options: [sync-only, full]
       jobs:
-        description: '编译并行度 (16G 内存建议 4)'
+        description: '编译并行度 (runner 4 核, 建议 4-6)'
         default: '4'
 
 concurrency:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-26.04
-    timeout-minutes: 360
+    timeout-minutes: 480
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,27 +43,44 @@ jobs:
             lz4 libsdl1.2-dev libssl-dev libxml2-utils lzop pngcrush \
             rsync schedtool squashfs-tools xsltproc xxd zip zlib1g-dev
 
-      # 48G 压缩内存 swap，缓解 16G 内存在编译期的 OOM
+      # 48G 压缩内存 swap，缓解 runner 内存紧张时的编译 OOM
       - name: Setup ZRAM
         uses: ./.github/actions/zram
 
-      # 140G 逻辑空间的 zstd 压缩 Btrfs loop（源码实际占用远小于此）
+      # 140G 逻辑空间的 zstd 压缩 Btrfs loop（repo sync 全树压缩后约 56G）
       - name: Setup compressed Btrfs
         uses: ./.github/actions/btrfs
         with:
           dir: workdir
           size: 140G
 
-      # 用 tar.gz 快照下载源码（无 .git 历史），替代 repo sync
-      - name: Download LineageOS 24.0 sources (lmi)
-        working-directory: ${{ github.workspace }}
+      # 标准 repo sync：官方 lineage-24.0 全树 + local_manifest 覆盖 lmi 设备树/vendor
+      - name: repo init & sync (LineageOS 24.0)
+        working-directory: ${{ github.workspace }}/workdir
         env:
-          DOWNLOAD_JOBS: '5'
+          SYNC_JOBS: '8'
         run: |
-          python3 scripts/lineage-download.py
+          set -eo pipefail
+          mkdir -p source
+          cd source
+          git config --global user.name "kafuzhi"
+          git config --global user.email "kafuzhi@users.noreply.github.com"
+          repo init -u https://github.com/LineageOS/android.git \
+            -b lineage-24.0 --git-lfs --depth=1
+          mkdir -p .repo/local_manifests
+          cp "$GITHUB_WORKSPACE/local_manifests/lineage24_lmi.xml" \
+             .repo/local_manifests/lineage24_lmi.xml
+          # repo sync 偶发网络失败，重试最多 3 轮
+          for i in 1 2 3; do
+            echo "=== repo sync 第 $i 轮 ==="
+            repo sync -c -j"$SYNC_JOBS" --force-sync --no-clone-bundle --no-tags \
+              --fail-fast && break
+            echo "第 $i 轮 sync 失败，重试..."
+            sleep 10
+          done
           echo "=== 源码占用 ==="
-          du -sh workdir/source
-          df -h workdir
+          du -sh .
+          df -h .
 
       - name: Build (full mode only)
         if: inputs.mode == 'full'
@@ -72,12 +89,6 @@ jobs:
           USE_CCACHE: '1'
           CCACHE_EXEC: /usr/bin/ccache
           CCACHE_DIR: ${{ github.workspace }}/workdir/ccache
-          OUT_DIR: ${{ github.workspace }}/workdir/out
-          # LineageOS 24.0 默认用 SISO 构建器(ninjaCommand=NINJA_SISO)，
-          # SISO 需要在 $OUT_DIR/siso_config 准备配置；tar.gz 快照下载不会
-          # 生成该目录，导致 bootstrap 报 "open main.star: no such file or directory"。
-          # 强制切回成熟的 ninja 路径绕过它。
-          SOONG_NINJA: ninja
         run: |
           set -eo pipefail
           ccache -M 40G
@@ -89,7 +100,7 @@ jobs:
       - name: Report artifact
         if: inputs.mode == 'full'
         run: |
-          ls -lh "$GITHUB_WORKSPACE"/workdir/out/target/product/lmi/*.zip 2>/dev/null || true
+          ls -lh "$GITHUB_WORKSPACE"/workdir/source/out/target/product/lmi/*.zip 2>/dev/null || true
           echo "=== 磁盘 ==="
           df -h "$GITHUB_WORKSPACE"/workdir
 
@@ -98,7 +109,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lineage-24.0-lmi
-          path: ${{ github.workspace }}/workdir/out/target/product/lmi/lineage-*.zip
+          path: ${{ github.workspace }}/workdir/source/out/target/product/lmi/lineage-*.zip
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
@@ -108,6 +119,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: ${{ github.workspace }}/workdir/source/build.log
+          path: ${{ github.workspace }}/workdir/source/out/error.log
           if-no-files-found: ignore
           retention-days: 7
