@@ -31,13 +31,62 @@ K30 Pro / POCO F2 Pro（lmi）实测硬件：
 
 ## 使用
 
-1. 仓库是 public，到 Actions 页面运行 `build-los24-lmi`。
+### 方式一：本地编译（推荐，快）
+
+硬件建议：**16 核 CPU / 32G 内存 / 300G+ 可用空间**。内存不够就加 16G swap。
+
+Windows 用户先装 WSL2（Ubuntu 24.04）或 Linux 双系统。**别在 `/mnt/c` 下编译**（大小写不敏感 + I/O 慢，AOSP 必报错）。WSL 在 Windows 用户目录建 `.wslconfig`：
+```ini
+[wsl2]
+memory=28GB
+processors=14
+swap=16GB
+```
+改完 `wsl --shutdown` 重启生效。
+
+```bash
+# 1. 装 repo 工具
+mkdir -p ~/bin
+curl -sSL https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+chmod a+x ~/bin/repo && export PATH=~/bin:$PATH
+
+# 2. 拉配置仓库
+git clone https://github.com/kafuzhi/los24-lmi.git && cd los24-lmi
+
+# 3. 初始化官方 LOS24.0 全树
+mkdir -p lineage-src && cd lineage-src
+repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs --depth=1
+
+# 4. 放入 lmi 适配 manifest（关键，不能漏）
+mkdir -p .repo/local_manifests
+cp ../local_manifests/lineage24_lmi.xml .repo/local_manifests/
+
+# 5. 同步全树（约 150-200G，断了重跑同命令会续传）
+repo sync -c -j8 --force-sync --no-clone-bundle --no-tags
+
+# 6. 编译
+source build/envsetup.sh
+breakfast lmi
+m bacon -j12
+```
+
+产物在 `out/target/product/lmi/lineage-24.0-*.zip`。
+
+> 第 4 步的 manifest 不能漏，否则拉的是官方全树、没有 lmi 设备树，编译必报错。
+> `--depth=1` 是浅克隆省空间；要查提交历史就去掉它重新 `repo init`。
+> 32G 内存编译 Android 17 偏紧，务必开 swap。
+
+### 方式二：GitHub Actions（不用本地环境）
+
+1. Fork 本仓库，到 Actions 页面运行 `build-los24-lmi`。
 2. 选 `mode`：
    - `sync-only`：只 `repo sync`，验证 manifest/项目是否都能拉到（约 30–60 分钟）。
    - `full`：全量编译，产出 `lineage-24.0-*.zip`（约 2–4 小时）。
 3. `jobs` 并行度：runner 4 核，默认 `4`。
 
 编译产物通过 Actions artifact 上传，保留 14 天。
+
+> ⚠️ 目前 `full` 模式尚未跑通：会卡在 soong 的 `Path is outside directory` 报错（见 Issues）。本地方式不受此影响。
 
 ## 目录结构
 
