@@ -88,6 +88,27 @@ m bacon -j12
 
 > ⚠️ 目前 `full` 模式尚未跑通：会卡在 soong 的 `Path is outside directory` 报错（见 Issues）。本地方式不受此影响。
 
+## 为什么这套能出 24.0 包：与官方 cas 的同构对照
+
+小米10 Ultra（`cas`，同为 sm8250）的官方 `lineage-24.0` **正在 hudson 每周出包**（`cas userdebug lineage-24.0 W`）。本方案就是照它做，逐组件对照如下：
+
+| 组件 | cas（官方 24.0 出包中） | 本方案 lmi | 是否一致 |
+|---|---|---|---|
+| 设备树 24.0 分支 | = 23.2（identical，0 改动） | = 23.2（identical，0 改动） | ✅ 同套路 |
+| sm8250-common | lineage-24.0 | lineage-24.0 | ✅ |
+| kernel sm8250 | lineage-24.0 | lineage-24.0 | ✅ |
+| hardware/xiaomi | lineage-24.0 | lineage-24.0 | ✅ |
+| vendor sm8250-common | lineage-24.0 | lineage-24.0 | ✅ |
+| vendor 设备专属 | lineage-24.0（内容仍 = 23.2） | lineage-23.2（仓库无 24.0 分支） | ⚠️ 内容等价 |
+
+**关键结论（打消"设备树 0 diff 是不是隐患"的疑虑）**：
+
+1. **24.0 的适配全在平台件（sm8250-common / kernel / hardware），不在设备树**。cas 的 24.0 设备树跟 23.2 一字不差，照样每周出包——所以 lmi 设备树保持 23.2 原样是**正确做法**，不是偷懒。
+2. **vendor blob 与 Android 版本无关**。cas 的 `lineage-24.0` vendor 分支内容与 23.2 完全相同（只是挂了个 24.0 分支名）；lmi vendor 仓库没有 24.0 分支，用 23.2 内容等价，无实质差别。
+3. cas 设备树里那些相机/音频（ACDB）/qdcm 校准 commit 是**cas 机器专属的 blob 适配**，lmi 不适用、也不该照搬（如同 cmi 的无线反充、指纹坐标不能搬）。
+
+> 所以"full 从没跑通"的原因**不是配置不对**，而是 GHA 的两个环境坑：4 核撞 360 分钟硬墙、out 目录被挪到源码树外触发 `Path is outside directory`。本地编译（out 在源码树内、机器够强）两个坑都绕开，走的就是 cas 已验证的同构路径。
+
 ## 目录结构
 
 ```
