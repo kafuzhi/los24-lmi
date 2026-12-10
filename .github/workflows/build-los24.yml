@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'sync-only=只同步源码(快), full=全量编译(2-4h)'
+        description: 'sync-only=只同步, systemimage=编译平台验证(2-3h), full=全量出包(易撞6h墙)'
         type: choice
-        default: 'sync-only'
-        options: [sync-only, full]
+        default: 'systemimage'
+        options: [sync-only, systemimage, full]
       jobs:
-        description: '编译并行度 (runner 4 核, 建议 4-6)'
-        default: '4'
+        description: '编译并行度 (runner 4 核, 建议 6)'
+        default: '6'
 
 concurrency:
   group: build-los24-lmi
@@ -88,8 +88,18 @@ jobs:
           du -sh .
           df -h .
 
-      - name: Build (full mode only)
-        if: inputs.mode == 'full'
+      # ccache 跨 run 持久化：第二轮起能明显往后推
+      - name: Restore ccache
+        if: inputs.mode != 'sync-only'
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/workdir/ccache
+          key: ccache-los24-lmi-${{ github.sha }}
+          restore-keys: |
+            ccache-los24-lmi-
+
+      - name: Build (systemimage / full)
+        if: inputs.mode != 'sync-only'
         working-directory: ${{ github.workspace }}/workdir/source
         env:
           USE_CCACHE: '1'
@@ -101,12 +111,20 @@ jobs:
           export LC_ALL=C
           source build/envsetup.sh
           breakfast lmi
-          m bacon -j${{ inputs.jobs }}
+          mkdir -p out
+          if [ "${{ inputs.mode }}" = "systemimage" ]; then
+            echo "=== 只编 systemimage：验证平台编译，不赌全套 zip ==="
+            m systemimage -j${{ inputs.jobs }} 2>&1 | tee out/build.log
+          else
+            echo "=== 全量 m bacon ==="
+            m bacon -j${{ inputs.jobs }} 2>&1 | tee out/build.log
+          fi
 
       - name: Report artifact
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'sync-only'
         run: |
-          ls -lh "$GITHUB_WORKSPACE"/workdir/source/out/target/product/lmi/*.zip 2>/dev/null || true
+          ls -lh "$GITHUB_WORKSPACE"/workdir/source/out/target/product/lmi/*.zip \
+                  "$GITHUB_WORKSPACE"/workdir/source/out/target/product/lmi/system.img 2>/dev/null || true
           echo "=== 磁盘 ==="
           df -h "$GITHUB_WORKSPACE"/workdir
 
@@ -120,11 +138,11 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-      - name: Upload log on failure
-        if: failure()
+      - name: Upload build log
+        if: always() && inputs.mode != 'sync-only'
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
-          path: ${{ github.workspace }}/workdir/source/out/error.log
+          name: build-log-${{ inputs.mode }}-${{ github.run_number }}
+          path: ${{ github.workspace }}/workdir/source/out/build.log
           if-no-files-found: ignore
           retention-days: 7
