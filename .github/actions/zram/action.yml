@@ -1,5 +1,5 @@
 name: 'Setup ZRAM swap'
-description: '用内存压缩出 48G swap，缓解 GitHub runner 16G 内存在 LOS 编译时的 OOM'
+description: '用内存压缩出 32G swap，缓解 GitHub runner 16G 内存在 LOS 编译时的 OOM（48G 过于激进，易压缩雪崩）'
 
 runs:
   using: composite
@@ -9,7 +9,7 @@ runs:
         set -e
         sudo modprobe zram
         dev=/dev/zram$(sudo cat /sys/class/zram-control/hot_add)
-        sudo zramctl "$dev" --algorithm zstd --size 48G
+        sudo zramctl "$dev" --algorithm zstd --size 32G
         sudo mkswap "$dev"
         sudo swapon --priority 100 "$dev"
         echo "=== zram swap 已启用 ==="
